@@ -18,13 +18,23 @@
   /* 1.1: máy nhớ mã đã quét hôm nay → báo Trùng ngay, không chờ Google (Google vẫn kiểm lại) */
   function homNay() { var d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
   function daQuet() { try { var o = JSON.parse(localStorage.getItem(K_DA) || 'null'); if (o && o.ngay === homNay()) return o; } catch (x) {} return { ngay: homNay(), m: {} }; }
+  /* 1.3: giờ cùng kiểu Google ghi Sheet: dd/MM/yyyy HH:mm:ss */
+  function gioVN(d) {
+    d = d || new Date(); var p = function (n) { return (n < 10 ? '0' : '') + n; };
+    return p(d.getDate()) + '/' + p(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+  }
+  function suaGio(maLuot, luc) { // Google ghi xong → máy nhớ đúng giờ Google (thẻ TRÙNG khớp danh sách)
+    var o = daQuet(), doi = false;
+    Object.keys(o.m).forEach(function (k) { if (o.m[k].ma_luot === maLuot && o.m[k].luc !== luc) { o.m[k].luc = luc; doi = true; } });
+    if (doi) localStorage.setItem(K_DA, JSON.stringify(o));
+  }
   function nhoMa(cac, tt) { var o = daQuet(); cac.forEach(function (m) { if (m) o.m[m] = tt; }); localStorage.setItem(K_DA, JSON.stringify(o)); }
   function quenLuot(maLuot) {
     var o = daQuet(); Object.keys(o.m).forEach(function (k) { if (o.m[k].ma_luot === maLuot) delete o.m[k]; }); localStorage.setItem(K_DA, JSON.stringify(o));
     Object.keys(daGoogle).forEach(function (k) { if (daGoogle[k].ma_luot === maLuot) delete daGoogle[k]; });
   }
   /* ---------- 1.2: bảng đơn trên máy ---------- */
-  var bang = null, chiSo = {}, maLa = {}, daGoogle = {}, dangTaiBang = false;
+  var bang = null, chiSo = {}, maLa = {}, daGoogle = {}, dangTaiBang = false, dangCapNhat = false, theLuot = '';
   function cacMa(chu) { // giống cacMa_ trên máy chủ
     chu = String(chu || '').trim();
     var ra = [];
@@ -45,23 +55,52 @@
     veTrangThaiBang();
   }
   function veTrangThaiBang() {
-    var t = bang ? 'Bảng đơn trên máy: ' + (bang.dong.length).toLocaleString('vi-VN') + ' đơn · tải lúc ' + new Date(bang.luc_tai).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) +
-      (bang.bang_tra ? ' · ' + bang.bang_tra : '') : (dangTaiBang ? 'Đang tải bảng đơn…' : 'Chưa có bảng đơn – tra qua Google (chậm hơn)');
+    var t = bang ? 'Bảng đơn trên máy: ' + (bang.dong.length - (bang.so_thu || 0)).toLocaleString('vi-VN') + ' đơn · tải lúc ' + new Date(bang.luc_tai).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) +
+      (bang.bang_tra ? ' · ' + bang.bang_tra : '') : (dangTaiBang ? 'Đang tải bảng đơn…' : 'Chưa có bảng – tra qua máy chủ, chậm hơn');
     $('ttBangTra').textContent = t; $('ttBang').textContent = t;
+    // 1.3: chưa có bảng mà đang tải → khóa nút Bắt đầu (tải lỗi thì mở lại, tra qua máy chủ)
+    var khoa = !bang && dangTaiBang, nut = $('nutBatDau');
+    nut.disabled = khoa; nut.textContent = khoa ? 'Đang tải bảng đơn… chờ chút' : '▶ Bắt đầu quét';
+    Array.prototype.forEach.call(document.querySelectorAll('.nutCN'), function (b) {
+      b.disabled = dangTaiBang || dangCapNhat; b.textContent = dangCapNhat ? '⏳ Đang cập nhật' : '↻ Cập nhật';
+    });
+  }
+  function baoCN(html) { Array.prototype.forEach.call(document.querySelectorAll('.ttCN'), function (x) { x.innerHTML = html; }); }
+  /* 1.3: nút "↻ Cập nhật" – Google đọc ngay file bang-tra-don.csv mới nhất trên Drive rồi máy tải lại bảng */
+  function capNhat() {
+    if (dangCapNhat || dangTaiBang || !pin) return;
+    dangCapNhat = true; veTrangThaiBang(); baoCN('Đang đọc file đơn mới nhất trên Drive… (5–10 giây)');
+    var kq;
+    goi({ hanh_dong: 'cap_nhat_bang' }).then(function (k) {
+      if (!k.ok) throw new Error(k.loi);
+      kq = k; dangCapNhat = false; return taiBang(true);
+    }).then(function () {
+      var so = Number(kq.so_don).toLocaleString('vi-VN');
+      baoCN((kq.so_moi > 0 ? '✓ Bảng đơn: ' + so + ' đơn (+' + kq.so_moi + ' đơn mới) – file sửa lúc ' + e(kq.file_luc)
+        : '✓ Bảng đã mới nhất – ' + so + ' đơn – file sửa lúc ' + e(kq.file_luc)) +
+        (kq.file_cu ? '<div class="vangChu">⚠️ File cũ hơn 1 ngày – cần xuất đơn TikTok mới</div>' : ''));
+    }).catch(function (x) {
+      dangCapNhat = false; veTrangThaiBang();
+      baoCN('<span class="vangChu">Chưa cập nhật được: ' + e(x.message) + ' – bấm lại</span>');
+    });
   }
   function docBangLuu() {
     try { var b = JSON.parse(localStorage.getItem(K_BANG) || 'null'); if (b && b.dong) dungBang(b); } catch (x) {}
   }
+  var hua = null; // lượt tải đang chạy (để nút Cập nhật chờ được)
   function taiBang(ep) {
-    if (dangTaiBang || !pin) return;
-    if (!ep && bang && Date.now() - bang.luc_tai < PHUT_TAI_LAI * 6e4) return;
-    dangTaiBang = true; if (!bang) veTrangThaiBang();
-    goi({ hanh_dong: 'bang_don' }).then(function (b) {
+    if (dangTaiBang) return hua;
+    if (!pin) return Promise.resolve();
+    if (!ep && bang && Date.now() - bang.luc_tai < PHUT_TAI_LAI * 6e4) return Promise.resolve();
+    dangTaiBang = true; veTrangThaiBang();
+    hua = goi({ hanh_dong: 'bang_don' }).then(function (b) {
       dangTaiBang = false;
       if (!b.ok || !b.dong) throw new Error(b.loi || 'máy chủ chưa có bảng đơn');
       b.luc_tai = Date.now(); dungBang(b);
       try { localStorage.setItem(K_BANG, JSON.stringify(b)); } catch (x) {} // đầy bộ nhớ thì chỉ giữ trong lúc mở app
-    }).catch(function () { dangTaiBang = false; veTrangThaiBang(); });
+    }).catch(function (x) { dangTaiBang = false; veTrangThaiBang(); throw x; });
+    hua.catch(function () {});
+    return hua;
   }
   function donTuDong(i, maQuet) {
     var r = bang.dong[i], d = {};
@@ -101,6 +140,7 @@
     if (!window.VIPO_API) return Promise.reject(new Error('Chưa điền link máy chủ (config.js)'));
     // text/plain để khỏi bị chặn CORS khi gửi sang Google
     return fetch(window.VIPO_API, { method: 'POST', body: JSON.stringify(o), headers: { 'Content-Type': 'text/plain;charset=utf-8' } })
+      .catch(function () { throw new Error('Mất mạng'); }) // 1.3: thay chữ Anh "Load failed"
       .then(function (r) { if (!r.ok) throw new Error('Máy chủ trả ' + r.status); return r.json(); })
       .then(function (kq) { if (kq.sai_pin) { boPin(kq.loi); throw new Error(kq.loi); } return kq; });
   }
@@ -128,7 +168,7 @@
 
   /* ---------- màn hình ---------- */
   function man(id) { ['manPin', 'manBatDau', 'manQuet'].forEach(function (m) { $(m).classList.toggle('hien', m === id); }); }
-  function the(lop, html) { var t = $('the'); t.className = lop || ''; t.innerHTML = html; }
+  function the(lop, html) { var t = $('the'); t.className = lop || ''; t.innerHTML = html; theLuot = ''; }
   function e(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function moTa(d) {
     if (!d) return '';
@@ -136,6 +176,12 @@
       (Number(d.chua_ro_mau) > 0 ? ' · ' + e(d.chua_ro_mau) + ' đôi tặng chưa rõ màu' : '') + '</div>' +
       '<small>Đơn ' + e(d.ma_don) + (d.ngay_dat ? ' · đặt ' + e(d.ngay_dat) : '') + (d.trang_thai ? ' · ' + e(d.trang_thai) : '') +
       (d.nguoi_nhan ? ' · ' + e(d.nguoi_nhan) : '') + (d.tinh ? ' · ' + e(d.tinh) : '') + '</small>';
+  }
+
+  /* 1.3: gói "Không thấy đơn" không có tên SP → hiện mã để biết gói nào */
+  function moTaHoacMa(d, ma) {
+    if (d && d.ma_don) return moTa(d);
+    return '<div><b>' + e(ma) + '</b></div><div>Không thấy đơn – đã chụp tem/đếm đôi ở lần quét trước (thùng CHỜ XỬ LÝ)</div>';
   }
 
   function boPin(loi) {
@@ -178,16 +224,21 @@
   function dungQuet() { try { if (reader) reader.reset(); } catch (x) {} dangQuet = false; }
 
   /* ---------- xử lý mã ---------- */
+  /* 1.3: chỉ nhận cụm ĐÚNG 12 số (J&T), 18 hoặc 19 số (mã đơn) – cụm 16 số đọc nhầm → Quét lại */
   function hopLe(chu) {
-    var s = String(chu || '').replace(/\s+/g, '');
-    return /\d{12}|\d{18}|\d{19}/.test(s) ? s : '';
+    var cum = String(chu || '').replace(/\s+/g, '').match(/\d+/g) || [];
+    for (var i = 0; i < cum.length; i++) if ([12, 18, 19].indexOf(cum[i].length) >= 0) return cum[i];
+    return '';
   }
 
+  var maTruoc = '', lucTruoc = 0;
   function docDuoc(chu) {
     if (tamDung) return;
     var bay = Date.now();
     if (chu === maCuoi && bay - lucCuoi < 4000) return; // cùng tem còn trong khung → bỏ qua
-    maCuoi = chu; lucCuoi = bay;
+    // 1.3: camera phải đọc 2 lần liền ra cùng 1 mã mới nhận (chặn đọc nhầm lúc lia qua vật khác)
+    if (chu !== maTruoc || bay - lucTruoc > 1500) { maTruoc = chu; lucTruoc = bay; return; }
+    maTruoc = ''; maCuoi = chu; lucCuoi = bay;
     xuLy(chu);
   }
 
@@ -195,7 +246,7 @@
     var batDau = Date.now();
     var ma = hopLe(chu);
     if (!ma) { noi('Quét lại'); the('vang', '<div class="to">Quét lại</div><small>Mã không đúng dạng: ' + e(chu).slice(0, 60) + '</small>'); return; }
-    var lan = { hanh_dong: 'quet', ma: ma, ma_luot: uuid(), luc_may: new Date().toLocaleString('vi-VN') };
+    var lan = { hanh_dong: 'quet', ma: ma, ma_luot: uuid(), luc_may: gioVN() };
     var cac = cacMa(ma), don = timTrenMay(cac), cu = timTrung(cac, don);
     if (don && !cu) { // 1.2: thấy đơn trên máy → báo Khớp NGAY, ghi Google chạy ngầm
       lan.bao = 'khop';
@@ -219,6 +270,7 @@
         var ds = hangCho(); ds.push(lan); luuCho(ds);
         tit(900, 0.25);
         the('cho', '<div class="to">Đã giữ trên máy – chờ gửi</div><small>' + e(ma) + ' · ' + e(x.message) + '. Có mạng sẽ tự gửi.</small>');
+        theLuot = lan.ma_luot; // 1.3: gửi bù xong thì thẻ này tự đổi
       });
   }
 
@@ -230,29 +282,34 @@
       cacMa(lan.ma).concat(kq.don ? [kq.don.ma_don, kq.don.ma_van_don] : []).forEach(function (k) { if (k) daGoogle[k] = tt; });
       noi('Trùng');
       the('trung', '<div class="to">⚠️ BÁO LẠI: gói ' + e(lan.ma) + ' TRÙNG</div><div>Gói này đã được ' + e(kq.nguoi) + ' quét lúc ' + e(kq.luc) +
-        '. <b>Đừng cộng gói này.</b></div>' + moTa(kq.don));
+        '. <b>Đừng cộng gói này.</b></div>' + moTaHoacMa(kq.don, lan.ma));
     } else if (kq.kq === 'khong_thay') {
       hienKetQua(kq, lan.ma);
     }
   }
 
-  function hienKetQua(kq, ma, ms) {
-    var giay = ms != null ? '<small style="float:right">' + (ms / 1000).toFixed(1) + ' giây</small>' : '';
+  function ghiNho(kq, ma) {
     if (kq.ok && (kq.kq === 'khop' || kq.kq === 'khong_thay') && !kq.da_gui_truoc) {
       var d = kq.don || {};
-      nhoMa([ma, d.ma_don, d.ma_van_don, d.ma_quet], { ma_luot: kq.ma_luot, nguoi: ten, luc: new Date().toLocaleString('vi-VN'), don: kq.don });
+      nhoMa([ma, d.ma_don, d.ma_van_don, d.ma_quet], { ma_luot: kq.ma_luot, nguoi: ten, luc: kq.luc || gioVN(), don: kq.don });
     }
+  }
+
+  function hienKetQua(kq, ma, ms, them) {
+    var giay = ms != null ? '<small style="float:right">' + (ms / 1000).toFixed(1) + ' giây</small>' : '';
+    var duoi = them ? '<div><small>⏱ ' + e(them) + '</small></div>' : '';
+    ghiNho(kq, ma);
     if (!kq.ok) { noi('Quét lại'); the('vang', '<div class="to">Lỗi</div>' + e(kq.loi)); return; }
     if (kq.kq === 'quet_lai') { noi('Quét lại'); the('vang', '<div class="to">Quét lại</div>'); return; }
     if (kq.kq === 'trung') {
       noi('Trùng');
-      the('trung', giay + '<div class="to">TRÙNG – đã quét rồi</div><div>Bởi ' + e(kq.nguoi) + ' lúc ' + e(kq.luc) + '</div>' + moTa(kq.don));
+      the('trung', giay + '<div class="to">TRÙNG – đã quét rồi</div><div>Bởi ' + e(kq.nguoi) + ' lúc ' + e(kq.luc) + '</div>' + moTaHoacMa(kq.don, ma) + duoi);
       return;
     }
     if (kq.kq === 'khong_thay') {
       noi('Không thấy đơn');
       the('vang', giay + '<div class="to">KHÔNG THẤY ĐƠN</div><div>' + e(ma) + '</div><div>Để gói vào <b>thùng CHỜ XỬ LÝ</b>, chụp tem + đếm đôi:</div>' +
-        '<button id="nutChup">📷 Chụp tem + đếm đôi</button>');
+        '<button id="nutChup">📷 Chụp tem + đếm đôi</button>' + duoi);
       $('nutChup').onclick = function () { bangKhongThay(kq.ma_luot, ma); };
       if (!kq.da_gui_truoc) bangKhongThay(kq.ma_luot, ma);
       return;
@@ -260,7 +317,7 @@
     tit();
     var co = (kq.co || []).length ? '<div>⚠️ ' + e(kq.co.join(' · ')) + '</div>' : '';
     the('khop', giay + '<div class="to">✓ ' + e(kq.don && kq.don.phan_loai ? 'Khớp' : 'Đã nhận') + '</div>' + moTa(kq.don) + co +
-      '<div class="hang"><button class="phu" id="nutHong">Hỏng / Thiếu</button></div>');
+      '<div class="hang"><button class="phu" id="nutHong">Hỏng / Thiếu</button></div>' + duoi);
     $('nutHong').onclick = function () { bangTinhTrang(kq.ma_luot, kq.don); };
   }
 
@@ -350,9 +407,30 @@
       if (thuLai) con.splice(Math.min(1, con.length), 0, lan); // để lượt khác đi trước 1 bước
       luuCho(con);
       dangGui = false; if (kq.gan_day) veGanDay(kq.gan_day); else taiGanDay();
+      if (kq.ok && kq.luc && kq.kq !== 'trung') suaGio(lan.ma_luot, kq.luc);
       if (kq.ok && lan.bao === 'khop' && kq.kq !== 'khop') baoLai(kq, lan);
+      else if (kq.ok && !lan.bao) guiBu(kq, lan); // 1.3: lượt "chờ gửi" (mất mạng lúc quét) giờ mới có kết quả
       if (hangCho().length && !thuLai) guiCho(); else if (thuLai) setTimeout(guiCho, 2000);
     }).catch(function () { dangGui = false; });
+  }
+
+  /* 1.3: gửi bù xong → thẻ còn hiện đúng mã đó thì đổi thành kết quả Google; đã quét gói khác thì báo 1 dòng nhỏ */
+  function guiBu(kq, lan) {
+    var luc = gioVN().slice(11);
+    if (theLuot === lan.ma_luot) { hienKetQua(kq, lan.ma, null, 'đã gửi bù lúc ' + luc); return; }
+    ghiNho(kq, lan.ma);
+    var chu = kq.kq === 'khop' ? '✓ Khớp' + (kq.don ? ' – ' + e(kq.don.phan_loai) : '')
+      : kq.kq === 'trung' ? '<span class="doChu">TRÙNG – đừng cộng gói này</span>'
+      : kq.kq === 'khong_thay' ? '<span class="vangChu">KHÔNG THẤY ĐƠN – cần chụp tem + đếm đôi</span>' : e(kq.kq);
+    var dong = document.createElement('div'); dong.className = 'bu';
+    dong.innerHTML = 'Gửi bù xong <b>' + e(lan.ma) + '</b> lúc ' + luc + ': ' + chu +
+      (kq.kq === 'khong_thay' ? ' <button class="nho">📷 Chụp tem</button>' : '') + ' <button class="nho phu">✕</button>';
+    var nut = dong.querySelectorAll('button');
+    if (kq.kq === 'khong_thay') nut[0].onclick = function () { bangKhongThay(kq.ma_luot, lan.ma); };
+    nut[nut.length - 1].onclick = function () { dong.remove(); };
+    $('baoBu').insertBefore(dong, $('baoBu').firstChild);
+    while ($('baoBu').children.length > 3) $('baoBu').lastChild.remove(); // giữ 3 dòng mới nhất
+    tit(kq.kq === 'khop' ? 1800 : 900, 0.2);
   }
 
   function taiGanDay() {
@@ -362,23 +440,47 @@
       if (!kq.ok) return;
       $('soHomNay').textContent = kq.hom_nay;
       $('dsGanDay').innerHTML = kq.ds.map(function (r) {
-        return '<div class="muc' + (r.huy ? ' huy' : '') + '"><div class="chu"><b>' + e(r.kq) + '</b> · ' + e(r.ma_tem) + ' · ' + e(r.phan_loai || '') +
-          ' · T' + e(r.trang) + '/Đ' + e(r.den) + (r.tinh_trang && r.tinh_trang !== 'Nguyên vẹn' ? ' · ' + e(r.tinh_trang) : '') +
+        // 1.3: ô trống thì không in "· ·" / "T/Đ"; "Chờ xử lý" trên app đọc là "Chờ người kiểm tay" (Sheet giữ nguyên)
+        var phan = ['<b>' + e(r.kq) + '</b>', e(r.ma_tem)];
+        if (r.phan_loai) phan.push(e(r.phan_loai));
+        if (String(r.trang) !== '' || String(r.den) !== '') phan.push('T' + e(r.trang || 0) + '/Đ' + e(r.den || 0));
+        if (r.tinh_trang && r.tinh_trang !== 'Nguyên vẹn') phan.push(e(r.tinh_trang === 'Chờ xử lý' ? 'Chờ người kiểm tay' : r.tinh_trang));
+        return '<div class="muc' + (r.huy ? ' huy' : '') + '"><div class="chu">' + phan.join(' · ') +
           '<br><small>' + e(r.luc) + ' · ' + e(r.nguoi) + (r.co ? ' · ' + e(r.co) : '') + (r.huy ? ' · ' + e(r.huy) : '') + '</small></div>' +
-          (r.huy ? '' : '<button class="nho do" data-huy="' + e(r.ma_luot) + '">Hủy</button>') + '</div>';
+          (r.huy ? '' : '<button class="nho do" data-huy="' + e(r.ma_luot) + '" data-ma="' + e(r.ma_tem) + '" data-thu="' + (/^THỬ/.test(r.kq) ? 1 : '') + '">Hủy</button>') + '</div>';
       }).join('') || '<small>Chưa có lượt nào</small>';
       Array.prototype.forEach.call(document.querySelectorAll('[data-huy]'), function (b) {
-        b.onclick = function () {
-          tamDung = true;
-          var ly = prompt('Lý do hủy lượt quét này? (vd: quét nhầm gói)');
-          tamDung = false;
-          if (!ly) return;
-          goi({ hanh_dong: 'huy', ma_luot: b.dataset.huy, ly_do: ly }).then(function (kq) {
-            if (!kq.ok) alert(kq.loi); else { quenLuot(b.dataset.huy); taiBang(true); }
-            taiGanDay();
-          }).catch(function (x) { alert(x.message); });
-        };
+        b.onclick = function () { huyLuot(b); };
       });
+  }
+
+  /* 1.3: Hủy có phản hồi ngay – "⏳ Đang hủy…" → gạch dòng + báo xanh; lỗi → báo + trả dòng như cũ */
+  var dangHuy = false;
+  function huyLuot(b) {
+    if (dangHuy) return;
+    tamDung = true;
+    var ly = prompt('Lý do hủy lượt quét ' + b.dataset.ma + '? (vd: quét nhầm gói)');
+    tamDung = false;
+    if (!ly || !ly.trim()) return;
+    var muc = b.parentNode, chu = muc.querySelector('.chu'), cu = chu.innerHTML, maLuot = b.dataset.huy, ma = b.dataset.ma;
+    dangHuy = true; b.disabled = true; b.textContent = '⏳';
+    chu.insertAdjacentHTML('beforeend', '<div class="dangHuy">⏳ Đang hủy…</div>');
+    goi({ hanh_dong: 'huy', ma_luot: maLuot, ly_do: ly.trim() }).then(function (kq) {
+      if (!kq.ok) throw new Error(kq.loi || 'máy chủ không nhận');
+      dangHuy = false; quenLuot(maLuot);
+      muc.classList.add('huy'); b.remove();
+      var dh = chu.querySelector('.dangHuy'); if (dh) dh.textContent = '✓ Đã hủy';
+      var n = kq.gan_day ? kq.gan_day.hom_nay : null;
+      if (n != null) $('soHomNay').textContent = n;
+      tit();
+      the('khop', '<div class="to">✓ Đã hủy</div><div>Mã ' + e(ma) + (n != null ? ' – Hôm nay còn ' + n + ' gói' : '') + '</div>' +
+        (b.dataset.thu ? '<small>Mã THỬ không tính vào "Hôm nay"</small>' : ''));
+      setTimeout(function () { if (kq.gan_day) veGanDay(kq.gan_day); else taiGanDay(); taiBang(true); }, 1500);
+    }).catch(function (x) {
+      dangHuy = false; chu.innerHTML = cu; b.disabled = false; b.textContent = 'Hủy';
+      tit(400, 0.3);
+      the('vang', '<div class="to">Chưa hủy được</div><div>' + e(ma) + ' · ' + (x.message === 'Mất mạng' ? '(mất mạng)' : e(x.message)) + ' – bấm Hủy lại</div>');
+    });
   }
 
   /* ---------- khởi động ---------- */
@@ -386,6 +488,7 @@
   $('pin').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') vao(); });
   $('nutBatDau').onclick = batQuet;
   $('nutThoat').onclick = function () { boPin(''); };
+  Array.prototype.forEach.call(document.querySelectorAll('.nutCN'), function (b) { b.onclick = capNhat; });
   $('nutGoTay').onclick = function () {
     moTieng(); var v = $('goTay').value.trim(); $('goTay').value = '';
     if (!v) { the('', '<div class="to">Gõ mã vào ô trước rồi bấm Tra</div><small>Quét camera thì không cần bấm gì – đưa mã mới vào khung là tự đọc.</small>'); $('goTay').focus(); return; }

@@ -38,6 +38,15 @@
   label { display: block; margin: 10px 0 4px; color: #bbb; font-size: 14px; }
   .loi { color: #ff8a80; margin-top: 8px; min-height: 1em; }
   small { color: #888; }
+  button:disabled { background: #444; color: #999; }
+  .dongBang { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0 2px; }
+  .dongBang small { flex: 1; }
+  .dongBang .nutCN { white-space: nowrap; }
+  .ttCN { color: #7ee2a8; font-size: 13px; margin-bottom: 6px; }
+  .vangChu { color: #ffd54f; } .doChu { color: #ff8a80; font-weight: 700; }
+  .dangHuy { color: #ffd54f; font-size: 13px; text-decoration: none; }
+  .bu { background: #222; border-radius: 10px; padding: 8px 10px; margin-top: 8px; font-size: 14px; }
+  .bu button.nho { margin: 4px 0 0 4px; }
 </style>
 </head>
 <body>
@@ -53,7 +62,8 @@
 
 <section id="manBatDau" class="man">
   <h1>Xin chào <span id="tenNguoi"></span></h1>
-  <p><small id="ttBangTra"></small></p>
+  <div class="dongBang"><small id="ttBangTra"></small><button class="nho phu nutCN">↻ Cập nhật</button></div>
+  <div class="ttCN"></div>
   <button id="nutBatDau">▶ Bắt đầu quét</button>
   <button id="nutThoat" class="phu">Đổi người (nhập PIN khác)</button>
 </section>
@@ -61,12 +71,14 @@
 <section id="manQuet" class="man">
   <div id="khungQuet"><video id="video" playsinline muted></video><div id="vach"></div></div>
   <div class="thanh"><span id="ttNguoi"></span><span>Hôm nay: <b id="soHomNay">–</b> gói</span><span>Chờ gửi: <b id="soCho">0</b></span></div>
-  <div class="thanh"><small id="ttBang"></small></div>
+  <div class="dongBang"><small id="ttBang"></small><button class="nho phu nutCN">↻ Cập nhật</button></div>
+  <div class="ttCN"></div>
   <div id="the"><div class="to">Đưa mã vạch / QR trên tem vào khung</div></div>
   <div class="hang" style="margin-top:10px">
     <input id="goTay" inputmode="numeric" placeholder="Gõ tay mã J&T 12 số / mã đơn 18 số">
     <button id="nutGoTay" class="nho" style="width:auto">Tra</button>
   </div>
+  <div id="baoBu"></div>
   <h3 style="margin:18px 0 4px;font-size:16px">20 lượt gần nhất</h3>
   <div id="dsGanDay"></div>
 </section>
