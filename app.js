@@ -352,8 +352,11 @@
       '<label>Ghi chú (hàng shop khác? tên trên tem?)</label><input id="bGhi">' +
       '<button id="bLuu">Lưu + bỏ thùng CHỜ XỬ LÝ</button><button class="phu" id="bBo">Để sau</button><div class="loi" id="bLoi"></div>');
     $('bBo').onclick = dongBang;
-    $('bAnh').onchange = function () { if (this.files[0]) { baoB(''); this.classList.remove('thieu'); } }; // 1.4: chụp xong thì tắt chữ đỏ
-    ['bTrang', 'bDen'].forEach(function (id) { $(id).oninput = function () { if (/^\d+$/.test(this.value.trim())) this.classList.remove('thieu'); }; });
+    // 1.5b: ô nào đã đủ thì tắt viền đỏ; ảnh + 2 ô số đều đủ thì tắt luôn chữ đỏ (anh thử 17:04 09/12)
+    function soDu(id) { return /^\d+$/.test($(id).value.trim()); }
+    function xetLai() { if ($('bAnh').files[0] && soDu('bTrang') && soDu('bDen')) baoB(''); }
+    $('bAnh').onchange = function () { if (this.files[0]) { this.classList.remove('thieu'); if ($('bLoi').textContent === 'Chụp ảnh tem trước') baoB(''); xetLai(); } }; // 1.4: chụp xong thì tắt chữ đỏ
+    ['bTrang', 'bDen'].forEach(function (id) { $(id).oninput = function () { if (soDu(id)) { this.classList.remove('thieu'); xetLai(); } }; });
     $('bLuu').onclick = function () {
       var f = $('bAnh').files[0];
       if (!f) { $('bAnh').classList.add('thieu'); baoB('Chụp ảnh tem trước'); return; }
