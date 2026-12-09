@@ -34,7 +34,7 @@
     Object.keys(daGoogle).forEach(function (k) { if (daGoogle[k].ma_luot === maLuot) delete daGoogle[k]; });
   }
   /* ---------- 1.2: bảng đơn trên máy ---------- */
-  var bang = null, chiSo = {}, maLa = {}, daGoogle = {}, dangTaiBang = false, dangCapNhat = false, theLuot = '';
+  var bang = null, chiSo = {}, maLa = {}, daGoogle = {}, dangTaiBang = false, dangCapNhat = false, theLuot = '', theSua = '';
   function cacMa(chu) { // giống cacMa_ trên máy chủ
     chu = String(chu || '').trim();
     var ra = [];
@@ -168,7 +168,7 @@
 
   /* ---------- màn hình ---------- */
   function man(id) { ['manPin', 'manBatDau', 'manQuet'].forEach(function (m) { $(m).classList.toggle('hien', m === id); }); }
-  function the(lop, html) { var t = $('the'); t.className = lop || ''; t.innerHTML = html; theLuot = ''; }
+  function the(lop, html) { var t = $('the'); t.className = lop || ''; t.innerHTML = html; theLuot = ''; theSua = ''; }
   function e(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function moTa(d) {
     if (!d) return '';
@@ -341,7 +341,7 @@
     $('bBo').onclick = dongBang;
     $('bLuu').onclick = function () {
       if (!tt) { baoB('Chọn Hỏng hoặc Thiếu'); return; }
-      guiSua({ ma_luot: maLuot, tinh_trang: tt, trang: $('bTrang').value, den: $('bDen').value, ghi_chu: $('bGhi').value });
+      guiSua({ ma_luot: maLuot, tinh_trang: tt, trang: $('bTrang').value, den: $('bDen').value, ghi_chu: $('bGhi').value }, tt + ' · ' + (don ? don.phan_loai : ''));
     };
   }
 
@@ -365,30 +365,39 @@
       if (trong.length) { $(trong[0]).focus(); baoB('Đếm số đôi trắng/đen trước (không có thì ghi 0)'); return; } // 1.4: anh chốt bắt buộc đếm
       baoB('Đang nén ảnh…', true);
       nenAnh(f).then(function (anh) {
-        guiSua({ ma_luot: maLuot, tinh_trang: 'Chờ xử lý', trang: $('bTrang').value, den: $('bDen').value, ghi_chu: $('bGhi').value, anh: anh });
+        guiSua({ ma_luot: maLuot, ma: ma, tinh_trang: 'Chờ xử lý', trang: $('bTrang').value, den: $('bDen').value, ghi_chu: $('bGhi').value, anh: anh }, ma + ' · T' + $('bTrang').value + '/Đ' + $('bDen').value);
       }).catch(function (x) { baoB('Ảnh lỗi: ' + x.message); });
     };
   }
 
-  function guiSua(o) {
-    o.hanh_dong = 'sua'; baoB('Đang lưu…', true);
-    choGuiXong(o.ma_luot, 30000).then(function () { return goi(o); }).then(function (kq) {
-      if (!kq.ok) throw new Error(kq.loi);
-      dongBang(); tit(); the('khop', '<div class="to">Đã lưu</div>'); taiGanDay();
-      [].forEach.call(document.querySelectorAll('#baoBu .bu'), function (d) { if (d.dataset.maLuot === o.ma_luot) d.remove(); }); // 1.4: lưu xong thì bỏ khung gửi bù của lượt đó
-    }).catch(function (x) { baoB(x.message + ' – thử lại khi có mạng'); });
+  /* 1.6: bấm Lưu → đóng bảng NGAY, gửi ngầm qua hàng chờ (đi sau lượt quét cùng gói; bận/mất mạng tự gửi lại).
+     Trước đây chờ máy chủ lưu ảnh xong mới đóng – anh thử 17:09 09/12 đứng "Đang lưu…" 30–40 s. */
+  function guiSua(o, nhan) {
+    o.hanh_dong = 'sua'; o.id_cho = uuid(); o.nhan = nhan || '';
+    var ds = hangCho(); ds.push(o);
+    try { luuCho(ds); } catch (x) { baoB('Máy hết chỗ lưu tạm – thử lại sau ít phút'); return; }
+    dongBang(); tit();
+    the('khop', '<div class="to">Đã lưu</div><small>' + e(o.nhan) + ' · đang gửi lên Google…</small>');
+    theSua = o.id_cho;
+    [].forEach.call(document.querySelectorAll('#baoBu .bu'), function (d) { if (d.dataset.maLuot === o.ma_luot) d.remove(); }); // 1.4: lưu thì bỏ khung gửi bù của lượt đó
+    guiCho();
   }
 
-  /* Lượt quét còn trong hàng chờ thì Google chưa có dòng để sửa → gửi lượt quét trước */
-  function choGuiXong(maLuot, toiDa) {
-    var het = Date.now() + toiDa;
-    return new Promise(function (ok, hong) {
-      (function xem() {
-        if (!hangCho().some(function (x) { return x.ma_luot === maLuot; })) return ok();
-        if (Date.now() > het) return hong(new Error('Chưa gửi được lượt quét'));
-        guiCho(); setTimeout(xem, 500);
-      })();
-    });
+  /* 1.6: kết quả gửi ngầm của 1 lần Lưu */
+  function xongSua(kq, lan) {
+    if (kq.ok) {
+      if (theSua === lan.id_cho) { the('khop', '<div class="to">✓ Đã lưu</div><small>' + e(lan.nhan) + ' · Google đã nhận</small>'); }
+      return;
+    }
+    var dong = document.createElement('div'); dong.className = 'bu'; dong.dataset.maLuot = lan.ma_luot;
+    dong.innerHTML = '<span class="doChu">CHƯA LƯU ĐƯỢC</span> ' + e(lan.nhan) + ' · ' + e(kq.loi || 'lỗi') +
+      (lan.anh ? ' <button class="nho">📷 Nhập lại</button>' : ' – mở lại gói này nhập lại') + ' <button class="nho phu">✕</button>';
+    var nut = dong.querySelectorAll('button');
+    if (lan.anh) nut[0].onclick = function () { bangKhongThay(lan.ma_luot, lan.ma); };
+    nut[nut.length - 1].onclick = function () { dong.remove(); };
+    $('baoBu').insertBefore(dong, $('baoBu').firstChild);
+    while ($('baoBu').children.length > 3) $('baoBu').lastChild.remove();
+    tit(400, 0.3);
   }
 
   function nenAnh(f) {
@@ -407,20 +416,24 @@
 
   /* ---------- hàng chờ + danh sách ---------- */
   var dangGui = false;
+  function khoaCho(x) { return x.id_cho || x.ma_luot; } // 1.6: lần Lưu có mã riêng, khỏi bị xóa chung với lượt quét cùng gói
   function guiCho() {
     var ds = hangCho();
     if (!ds.length || dangGui || !pin) return;
     dangGui = true;
     var lan = ds[0];
     goi(lan).then(function (kq) {
-      var thuLai = !kq.ok && /bận|Lỗi máy chủ/i.test(kq.loi || '') && (lan.lan_gui = (lan.lan_gui || 0) + 1) < 20;
-      var con = hangCho().filter(function (x) { return x.ma_luot !== lan.ma_luot; });
+      var laSua = lan.hanh_dong === 'sua'; // 1.6: hàng chờ có cả lần Lưu (ảnh tem, Hỏng/Thiếu)
+      var thuLai = !kq.ok && (/bận|Lỗi máy chủ/i.test(kq.loi || '') || (laSua && /Không thấy lượt quét/.test(kq.loi || ''))) &&
+        (lan.lan_gui = (lan.lan_gui || 0) + 1) < 20;
+      var con = hangCho().filter(function (x) { return khoaCho(x) !== khoaCho(lan); });
       if (thuLai) con.splice(Math.min(1, con.length), 0, lan); // để lượt khác đi trước 1 bước
       luuCho(con);
       dangGui = false; if (kq.gan_day) veGanDay(kq.gan_day); else taiGanDay();
-      if (kq.ok && kq.luc && kq.kq !== 'trung') suaGio(lan.ma_luot, kq.luc);
-      if (kq.ok && lan.bao === 'khop' && kq.kq !== 'khop') baoLai(kq, lan);
-      else if (kq.ok && !lan.bao) guiBu(kq, lan); // 1.3: lượt "chờ gửi" (mất mạng lúc quét) giờ mới có kết quả
+      if (laSua) { if (!thuLai) xongSua(kq, lan); }
+      else if (kq.ok && kq.luc && kq.kq !== 'trung') suaGio(lan.ma_luot, kq.luc);
+      if (!laSua && kq.ok && lan.bao === 'khop' && kq.kq !== 'khop') baoLai(kq, lan);
+      else if (!laSua && kq.ok && !lan.bao) guiBu(kq, lan); // 1.3: lượt "chờ gửi" (mất mạng lúc quét) giờ mới có kết quả
       if (hangCho().length && !thuLai) guiCho(); else if (thuLai) setTimeout(guiCho, 2000);
     }).catch(function () { dangGui = false; });
   }
