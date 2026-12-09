@@ -352,11 +352,14 @@
       '<label>Ghi chú (hàng shop khác? tên trên tem?)</label><input id="bGhi">' +
       '<button id="bLuu">Lưu + bỏ thùng CHỜ XỬ LÝ</button><button class="phu" id="bBo">Để sau</button><div class="loi" id="bLoi"></div>');
     $('bBo').onclick = dongBang;
-    $('bAnh').onchange = function () { if (this.files[0]) baoB(''); }; // 1.4: chụp xong thì tắt chữ đỏ
+    $('bAnh').onchange = function () { if (this.files[0]) { baoB(''); this.classList.remove('thieu'); } }; // 1.4: chụp xong thì tắt chữ đỏ
+    ['bTrang', 'bDen'].forEach(function (id) { $(id).oninput = function () { if (/^\d+$/.test(this.value.trim())) this.classList.remove('thieu'); }; });
     $('bLuu').onclick = function () {
       var f = $('bAnh').files[0];
-      if (!f) { baoB('Chụp ảnh tem trước'); return; }
-      if (!/^\d+$/.test($('bTrang').value.trim()) || !/^\d+$/.test($('bDen').value.trim())) { baoB('Đếm số đôi trắng/đen trước (không có thì ghi 0)'); return; } // 1.4: anh chốt bắt buộc đếm
+      if (!f) { $('bAnh').classList.add('thieu'); baoB('Chụp ảnh tem trước'); return; }
+      // 1.5: viền đỏ đúng ô còn trống (anh thử 16:50 09/12 bấm Lưu ~10 lần không thấy chữ đỏ dưới cùng)
+      var trong = ['bTrang', 'bDen'].filter(function (id) { var o = $(id), sai = !/^\d+$/.test(o.value.trim()); o.classList.toggle('thieu', sai); return sai; });
+      if (trong.length) { $(trong[0]).focus(); baoB('Đếm số đôi trắng/đen trước (không có thì ghi 0)'); return; } // 1.4: anh chốt bắt buộc đếm
       baoB('Đang nén ảnh…', true);
       nenAnh(f).then(function (anh) {
         guiSua({ ma_luot: maLuot, tinh_trang: 'Chờ xử lý', trang: $('bTrang').value, den: $('bDen').value, ghi_chu: $('bGhi').value, anh: anh });
