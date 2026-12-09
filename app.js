@@ -324,6 +324,8 @@
   /* ---------- bảng nhập phụ ---------- */
   function moBang(html) { tamDung = true; $('bangHop').innerHTML = html; $('bang').classList.add('hien'); }
   function dongBang() { $('bang').classList.remove('hien'); tamDung = false; maCuoi = ''; }
+  /* 1.4: chữ dưới bảng – đang làm thì xám, lỗi thì đỏ */
+  function baoB(chu, dangLam) { var o = $('bLoi'); if (!o) return; o.textContent = chu; o.classList.toggle('xam', !!dangLam); }
 
   function bangTinhTrang(maLuot, don) {
     moBang('<h1>Hỏng / Thiếu</h1><div>' + e(don ? don.phan_loai : '') + '</div>' +
@@ -338,7 +340,7 @@
     });
     $('bBo').onclick = dongBang;
     $('bLuu').onclick = function () {
-      if (!tt) { $('bLoi').textContent = 'Chọn Hỏng hoặc Thiếu'; return; }
+      if (!tt) { baoB('Chọn Hỏng hoặc Thiếu'); return; }
       guiSua({ ma_luot: maLuot, tinh_trang: tt, trang: $('bTrang').value, den: $('bDen').value, ghi_chu: $('bGhi').value });
     };
   }
@@ -350,22 +352,25 @@
       '<label>Ghi chú (hàng shop khác? tên trên tem?)</label><input id="bGhi">' +
       '<button id="bLuu">Lưu + bỏ thùng CHỜ XỬ LÝ</button><button class="phu" id="bBo">Để sau</button><div class="loi" id="bLoi"></div>');
     $('bBo').onclick = dongBang;
+    $('bAnh').onchange = function () { if (this.files[0]) baoB(''); }; // 1.4: chụp xong thì tắt chữ đỏ
     $('bLuu').onclick = function () {
       var f = $('bAnh').files[0];
-      if (!f) { $('bLoi').textContent = 'Chụp ảnh tem trước'; return; }
-      $('bLoi').textContent = 'Đang nén ảnh…';
+      if (!f) { baoB('Chụp ảnh tem trước'); return; }
+      if (!/^\d+$/.test($('bTrang').value.trim()) || !/^\d+$/.test($('bDen').value.trim())) { baoB('Đếm số đôi trắng/đen trước (không có thì ghi 0)'); return; } // 1.4: anh chốt bắt buộc đếm
+      baoB('Đang nén ảnh…', true);
       nenAnh(f).then(function (anh) {
         guiSua({ ma_luot: maLuot, tinh_trang: 'Chờ xử lý', trang: $('bTrang').value, den: $('bDen').value, ghi_chu: $('bGhi').value, anh: anh });
-      }).catch(function (x) { $('bLoi').textContent = 'Ảnh lỗi: ' + x.message; });
+      }).catch(function (x) { baoB('Ảnh lỗi: ' + x.message); });
     };
   }
 
   function guiSua(o) {
-    o.hanh_dong = 'sua'; $('bLoi').textContent = 'Đang lưu…';
+    o.hanh_dong = 'sua'; baoB('Đang lưu…', true);
     choGuiXong(o.ma_luot, 30000).then(function () { return goi(o); }).then(function (kq) {
       if (!kq.ok) throw new Error(kq.loi);
       dongBang(); tit(); the('khop', '<div class="to">Đã lưu</div>'); taiGanDay();
-    }).catch(function (x) { $('bLoi').textContent = x.message + ' – thử lại khi có mạng'; });
+      [].forEach.call(document.querySelectorAll('#baoBu .bu'), function (d) { if (d.dataset.maLuot === o.ma_luot) d.remove(); }); // 1.4: lưu xong thì bỏ khung gửi bù của lượt đó
+    }).catch(function (x) { baoB(x.message + ' – thử lại khi có mạng'); });
   }
 
   /* Lượt quét còn trong hàng chờ thì Google chưa có dòng để sửa → gửi lượt quét trước */
@@ -422,11 +427,11 @@
     var chu = kq.kq === 'khop' ? '✓ Khớp' + (kq.don ? ' – ' + e(kq.don.phan_loai) : '')
       : kq.kq === 'trung' ? '<span class="doChu">TRÙNG – đừng cộng gói này</span>'
       : kq.kq === 'khong_thay' ? '<span class="vangChu">KHÔNG THẤY ĐƠN – cần chụp tem + đếm đôi</span>' : e(kq.kq);
-    var dong = document.createElement('div'); dong.className = 'bu';
+    var dong = document.createElement('div'); dong.className = 'bu'; dong.dataset.maLuot = kq.ma_luot || lan.ma_luot;
     dong.innerHTML = 'Gửi bù xong <b>' + e(lan.ma) + '</b> lúc ' + luc + ': ' + chu +
       (kq.kq === 'khong_thay' ? ' <button class="nho">📷 Chụp tem</button>' : '') + ' <button class="nho phu">✕</button>';
     var nut = dong.querySelectorAll('button');
-    if (kq.kq === 'khong_thay') nut[0].onclick = function () { bangKhongThay(kq.ma_luot, lan.ma); };
+    if (kq.kq === 'khong_thay') nut[0].onclick = function () { bangKhongThay(dong.dataset.maLuot, lan.ma); };
     nut[nut.length - 1].onclick = function () { dong.remove(); };
     $('baoBu').insertBefore(dong, $('baoBu').firstChild);
     while ($('baoBu').children.length > 3) $('baoBu').lastChild.remove(); // giữ 3 dòng mới nhất
