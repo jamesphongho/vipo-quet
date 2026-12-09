@@ -1,0 +1,267 @@
+/* VIPO – trang quét hàng hoàn (iPhone). Thiết kế: 7 NHAP HANG TQ/THIET KE APP QUET HANG HOAN.md (09/12/2026).
+   Đọc mã bằng ZXing (bản đã kiểm B27), gửi về Google Apps Script. Không lưu gì ngoài PIN + hàng chờ gửi trên máy. */
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var K_PIN = 'vipo_pin', K_CHO = 'vipo_cho', NGAY_NHO = 30;
+  var pin = '', ten = '', dangQuet = false, tamDung = false, maCuoi = '', lucCuoi = 0, reader = null, am = null;
+
+  /* ---------- lưu trên máy ---------- */
+  function docPin() {
+    try { var o = JSON.parse(localStorage.getItem(K_PIN) || 'null'); if (o && o.het > Date.now()) return o; } catch (e) {}
+    return null;
+  }
+  function luuPin(p, t) { localStorage.setItem(K_PIN, JSON.stringify({ pin: p, ten: t, het: Date.now() + NGAY_NHO * 864e5 })); }
+  function hangCho() { try { return JSON.parse(localStorage.getItem(K_CHO) || '[]'); } catch (e) { return []; } }
+  function luuCho(ds) { localStorage.setItem(K_CHO, JSON.stringify(ds)); $('soCho').textContent = ds.length; }
+  function uuid() { return (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(16).slice(2)); }
+
+  /* ---------- gọi máy chủ ---------- */
+  function goi(o) {
+    o.pin = pin;
+    if (window.VIPO_GIA) return window.VIPO_GIA(o); // chỉ dùng khi chạy thử trên Mac
+    if (!window.VIPO_API) return Promise.reject(new Error('Chưa điền link máy chủ (config.js)'));
+    // text/plain để khỏi bị chặn CORS khi gửi sang Google
+    return fetch(window.VIPO_API, { method: 'POST', body: JSON.stringify(o), headers: { 'Content-Type': 'text/plain;charset=utf-8' } })
+      .then(function (r) { if (!r.ok) throw new Error('Máy chủ trả ' + r.status); return r.json(); })
+      .then(function (kq) { if (kq.sai_pin) { boPin(kq.loi); throw new Error(kq.loi); } return kq; });
+  }
+
+  /* ---------- tiếng ---------- */
+  function moTieng() {
+    try { am = am || new (window.AudioContext || window.webkitAudioContext)(); am.resume(); } catch (e) {}
+    try { var u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch (e) {}
+  }
+  function tit(tan, dai) {
+    if (!am) return;
+    var o = am.createOscillator(), g = am.createGain();
+    o.type = 'square'; o.frequency.value = tan || 1800; g.gain.value = 0.25;
+    o.connect(g); g.connect(am.destination); o.start(); o.stop(am.currentTime + (dai || 0.12));
+  }
+  function noi(chu) {
+    try {
+      speechSynthesis.cancel();
+      var u = new SpeechSynthesisUtterance(chu); u.lang = 'vi-VN'; u.rate = 1.05;
+      var g = speechSynthesis.getVoices().filter(function (v) { return /^vi/i.test(v.lang); })[0];
+      if (g) u.voice = g;
+      speechSynthesis.speak(u);
+    } catch (e) { tit(400, 0.4); }
+  }
+
+  /* ---------- màn hình ---------- */
+  function man(id) { ['manPin', 'manBatDau', 'manQuet'].forEach(function (m) { $(m).classList.toggle('hien', m === id); }); }
+  function the(lop, html) { var t = $('the'); t.className = lop || ''; t.innerHTML = html; }
+  function e(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function moTa(d) {
+    if (!d) return '';
+    return '<div>' + e(d.phan_loai) + '</div><div><b>Trắng ' + e(d.trang || 0) + ' · Đen ' + e(d.den || 0) + '</b> đôi' +
+      (Number(d.chua_ro_mau) > 0 ? ' · ' + e(d.chua_ro_mau) + ' đôi tặng chưa rõ màu' : '') + '</div>' +
+      '<small>Đơn ' + e(d.ma_don) + (d.ngay_dat ? ' · đặt ' + e(d.ngay_dat) : '') + (d.trang_thai ? ' · ' + e(d.trang_thai) : '') +
+      (d.nguoi_nhan ? ' · ' + e(d.nguoi_nhan) : '') + (d.tinh ? ' · ' + e(d.tinh) : '') + '</small>';
+  }
+
+  function boPin(loi) {
+    localStorage.removeItem(K_PIN); pin = ''; dungQuet(); man('manPin'); $('loiPin').textContent = loi || '';
+  }
+
+  function vao() {
+    var p = $('pin').value.trim();
+    if (!/^\d{4,6}$/.test(p)) { $('loiPin').textContent = 'PIN là 4–6 số'; return; }
+    pin = p; $('loiPin').textContent = 'Đang kiểm…';
+    goi({ hanh_dong: 'dang_nhap' }).then(function (kq) {
+      if (!kq.ok) throw new Error(kq.loi);
+      ten = kq.ten; luuPin(pin, ten); $('pin').value = ''; $('loiPin').textContent = '';
+      sangBatDau(kq.bang_tra);
+    }).catch(function (x) { $('loiPin').textContent = x.message; });
+  }
+
+  function sangBatDau(bt) {
+    $('tenNguoi').textContent = ten; $('ttNguoi').textContent = ten;
+    $('ttBangTra').textContent = bt || ''; man('manBatDau');
+  }
+
+  /* ---------- camera ---------- */
+  function batQuet() {
+    moTieng(); man('manQuet'); luuCho(hangCho()); taiGanDay(); guiCho();
+    if (dangQuet) return;
+    if (!window.ZXing) { the('vang', 'Không tải được bộ đọc mã. Dùng ô gõ tay.'); return; }
+    var goi_y = new Map();
+    goi_y.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [ZXing.BarcodeFormat.CODE_128, ZXing.BarcodeFormat.QR_CODE, ZXing.BarcodeFormat.CODE_39]);
+    reader = new ZXing.BrowserMultiFormatReader(goi_y, 250);
+    dangQuet = true;
+    reader.decodeFromConstraints({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } },
+      $('video'), function (kq) { if (kq) docDuoc(kq.getText()); })
+      .catch(function (x) {
+        dangQuet = false;
+        the('vang', 'Không mở được camera: ' + e(x.message || x.name) + '<br><small>Vào Cài đặt › Safari › Camera › Cho phép, rồi mở lại. Vẫn gõ tay được.</small>');
+      });
+  }
+  function dungQuet() { try { if (reader) reader.reset(); } catch (x) {} dangQuet = false; }
+
+  /* ---------- xử lý mã ---------- */
+  function hopLe(chu) {
+    var s = String(chu || '').replace(/\s+/g, '');
+    return /\d{12}|\d{18}|\d{19}/.test(s) ? s : '';
+  }
+
+  function docDuoc(chu) {
+    if (tamDung) return;
+    var bay = Date.now();
+    if (chu === maCuoi && bay - lucCuoi < 4000) return; // cùng tem còn trong khung → bỏ qua
+    maCuoi = chu; lucCuoi = bay;
+    xuLy(chu);
+  }
+
+  function xuLy(chu) {
+    var ma = hopLe(chu);
+    if (!ma) { noi('Quét lại'); the('vang', '<div class="to">Quét lại</div><small>Mã không đúng dạng: ' + e(chu).slice(0, 60) + '</small>'); return; }
+    var lan = { hanh_dong: 'quet', ma: ma, ma_luot: uuid(), luc_may: new Date().toLocaleString('vi-VN') };
+    the('cho', '<div class="to">Đang tra ' + e(ma) + '…</div>');
+    goi(lan).then(function (kq) { hienKetQua(kq, ma); taiGanDay(); })
+      .catch(function (x) {
+        if (/PIN/.test(x.message)) return;
+        var ds = hangCho(); ds.push(lan); luuCho(ds);
+        tit(900, 0.25);
+        the('cho', '<div class="to">Đã giữ trên máy – chờ gửi</div><small>' + e(ma) + ' · ' + e(x.message) + '. Có mạng sẽ tự gửi.</small>');
+      });
+  }
+
+  function hienKetQua(kq, ma) {
+    if (!kq.ok) { noi('Quét lại'); the('vang', '<div class="to">Lỗi</div>' + e(kq.loi)); return; }
+    if (kq.kq === 'quet_lai') { noi('Quét lại'); the('vang', '<div class="to">Quét lại</div>'); return; }
+    if (kq.kq === 'trung') {
+      noi('Trùng');
+      the('trung', '<div class="to">TRÙNG – đã quét rồi</div><div>Bởi ' + e(kq.nguoi) + ' lúc ' + e(kq.luc) + '</div>' + moTa(kq.don));
+      return;
+    }
+    if (kq.kq === 'khong_thay') {
+      noi('Không thấy đơn');
+      the('vang', '<div class="to">KHÔNG THẤY ĐƠN</div><div>' + e(ma) + '</div><div>Để gói vào <b>thùng CHỜ XỬ LÝ</b>, chụp tem + đếm đôi:</div>' +
+        '<button id="nutChup">📷 Chụp tem + đếm đôi</button>');
+      $('nutChup').onclick = function () { bangKhongThay(kq.ma_luot, ma); };
+      if (!kq.da_gui_truoc) bangKhongThay(kq.ma_luot, ma);
+      return;
+    }
+    tit();
+    var co = (kq.co || []).length ? '<div>⚠️ ' + e(kq.co.join(' · ')) + '</div>' : '';
+    the('khop', '<div class="to">✓ ' + e(kq.don && kq.don.phan_loai ? 'Khớp' : 'Đã nhận') + '</div>' + moTa(kq.don) + co +
+      '<div class="hang"><button class="phu" id="nutHong">Hỏng / Thiếu</button></div>');
+    $('nutHong').onclick = function () { bangTinhTrang(kq.ma_luot, kq.don); };
+  }
+
+  /* ---------- bảng nhập phụ ---------- */
+  function moBang(html) { tamDung = true; $('bangHop').innerHTML = html; $('bang').classList.add('hien'); }
+  function dongBang() { $('bang').classList.remove('hien'); tamDung = false; maCuoi = ''; }
+
+  function bangTinhTrang(maLuot, don) {
+    moBang('<h1>Hỏng / Thiếu</h1><div>' + e(don ? don.phan_loai : '') + '</div>' +
+      '<div class="hang"><button class="phu" data-tt="Hỏng">Hỏng</button><button class="phu" data-tt="Thiếu">Thiếu</button></div>' +
+      '<label>Số đôi TRẮNG thực nhận (dùng được)</label><input id="bTrang" inputmode="numeric" value="' + e(don ? don.trang : '') + '">' +
+      '<label>Số đôi ĐEN thực nhận (dùng được)</label><input id="bDen" inputmode="numeric" value="' + e(don ? don.den : '') + '">' +
+      '<label>Ghi chú</label><input id="bGhi" placeholder="vd: rách 1 đôi trắng">' +
+      '<button id="bLuu">Lưu</button><button class="phu" id="bBo">Bỏ</button><div class="loi" id="bLoi"></div>');
+    var tt = '';
+    Array.prototype.forEach.call(document.querySelectorAll('[data-tt]'), function (b) {
+      b.onclick = function () { tt = b.dataset.tt; document.querySelectorAll('[data-tt]').forEach(function (x) { x.className = x === b ? '' : 'phu'; }); };
+    });
+    $('bBo').onclick = dongBang;
+    $('bLuu').onclick = function () {
+      if (!tt) { $('bLoi').textContent = 'Chọn Hỏng hoặc Thiếu'; return; }
+      guiSua({ ma_luot: maLuot, tinh_trang: tt, trang: $('bTrang').value, den: $('bDen').value, ghi_chu: $('bGhi').value });
+    };
+  }
+
+  function bangKhongThay(maLuot, ma) {
+    moBang('<h1>Gói không thấy đơn</h1><div>' + e(ma) + '</div>' +
+      '<label>Ảnh tem (bấm để chụp)</label><input id="bAnh" type="file" accept="image/*" capture="environment">' +
+      '<div class="hang"><div><label>Đôi TRẮNG</label><input id="bTrang" inputmode="numeric"></div><div><label>Đôi ĐEN</label><input id="bDen" inputmode="numeric"></div></div>' +
+      '<label>Ghi chú (hàng shop khác? tên trên tem?)</label><input id="bGhi">' +
+      '<button id="bLuu">Lưu + bỏ thùng CHỜ XỬ LÝ</button><button class="phu" id="bBo">Để sau</button><div class="loi" id="bLoi"></div>');
+    $('bBo').onclick = dongBang;
+    $('bLuu').onclick = function () {
+      var f = $('bAnh').files[0];
+      if (!f) { $('bLoi').textContent = 'Chụp ảnh tem trước'; return; }
+      $('bLoi').textContent = 'Đang nén ảnh…';
+      nenAnh(f).then(function (anh) {
+        guiSua({ ma_luot: maLuot, tinh_trang: 'Chờ xử lý', trang: $('bTrang').value, den: $('bDen').value, ghi_chu: $('bGhi').value, anh: anh });
+      }).catch(function (x) { $('bLoi').textContent = 'Ảnh lỗi: ' + x.message; });
+    };
+  }
+
+  function guiSua(o) {
+    o.hanh_dong = 'sua'; $('bLoi').textContent = 'Đang lưu…';
+    goi(o).then(function (kq) {
+      if (!kq.ok) throw new Error(kq.loi);
+      dongBang(); tit(); the('khop', '<div class="to">Đã lưu</div>'); taiGanDay();
+    }).catch(function (x) { $('bLoi').textContent = x.message + ' – thử lại khi có mạng'; });
+  }
+
+  function nenAnh(f) {
+    return new Promise(function (ok, hong) {
+      var img = new Image(), url = URL.createObjectURL(f);
+      img.onload = function () {
+        var s = Math.min(1, 1280 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+        c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+        ok(c.toDataURL('image/jpeg', 0.7));
+      };
+      img.onerror = function () { hong(new Error('không đọc được ảnh')); };
+      img.src = url;
+    });
+  }
+
+  /* ---------- hàng chờ + danh sách ---------- */
+  var dangGui = false;
+  function guiCho() {
+    var ds = hangCho();
+    if (!ds.length || dangGui || !pin) return;
+    dangGui = true;
+    var lan = ds[0];
+    goi(lan).then(function (kq) {
+      if (kq.ok || !/bận/.test(kq.loi || '')) { luuCho(hangCho().filter(function (x) { return x.ma_luot !== lan.ma_luot; })); }
+      dangGui = false; taiGanDay();
+      if (hangCho().length) guiCho();
+    }).catch(function () { dangGui = false; });
+  }
+
+  function taiGanDay() {
+    goi({ hanh_dong: 'gan_day' }).then(function (kq) {
+      if (!kq.ok) return;
+      $('soHomNay').textContent = kq.hom_nay;
+      $('dsGanDay').innerHTML = kq.ds.map(function (r) {
+        return '<div class="muc' + (r.huy ? ' huy' : '') + '"><div class="chu"><b>' + e(r.kq) + '</b> · ' + e(r.ma_tem) + ' · ' + e(r.phan_loai || '') +
+          ' · T' + e(r.trang) + '/Đ' + e(r.den) + (r.tinh_trang && r.tinh_trang !== 'Nguyên vẹn' ? ' · ' + e(r.tinh_trang) : '') +
+          '<br><small>' + e(r.luc) + ' · ' + e(r.nguoi) + (r.co ? ' · ' + e(r.co) : '') + (r.huy ? ' · ' + e(r.huy) : '') + '</small></div>' +
+          (r.huy ? '' : '<button class="nho do" data-huy="' + e(r.ma_luot) + '">Hủy</button>') + '</div>';
+      }).join('') || '<small>Chưa có lượt nào</small>';
+      Array.prototype.forEach.call(document.querySelectorAll('[data-huy]'), function (b) {
+        b.onclick = function () {
+          tamDung = true;
+          var ly = prompt('Lý do hủy lượt quét này? (vd: quét nhầm gói)');
+          tamDung = false;
+          if (!ly) return;
+          goi({ hanh_dong: 'huy', ma_luot: b.dataset.huy, ly_do: ly }).then(function (kq) {
+            if (!kq.ok) alert(kq.loi); taiGanDay();
+          }).catch(function (x) { alert(x.message); });
+        };
+      });
+    }).catch(function () {});
+  }
+
+  /* ---------- khởi động ---------- */
+  $('nutVao').onclick = vao;
+  $('pin').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') vao(); });
+  $('nutBatDau').onclick = batQuet;
+  $('nutThoat').onclick = function () { boPin(''); };
+  $('nutGoTay').onclick = function () { moTieng(); var v = $('goTay').value; $('goTay').value = ''; xuLy(v); };
+  $('goTay').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') $('nutGoTay').click(); });
+  window.addEventListener('online', guiCho);
+  setInterval(guiCho, 30000);
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) dungQuet(); else if ($('manQuet').classList.contains('hien')) { man('manBatDau'); } // iPhone tắt camera khi ẩn → bấm Bắt đầu lại
+  });
+  luuCho(hangCho());
+  var nho = docPin();
+  if (nho) { pin = nho.pin; ten = nho.ten; sangBatDau(''); } else man('manPin');
+  try { speechSynthesis.getVoices(); } catch (x) {}
+})();
